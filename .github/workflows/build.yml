@@ -1,0 +1,58 @@
+name: Build uBlue k3s Image
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    # 每天 UTC 04:00 自动构建，同步上游 uBlue / Fedora 更新
+    - cron: "0 4 * * *"
+  workflow_dispatch: # 允许在网页端手动触发构建
+
+permissions:
+  contents: read
+  packages: write # 授予向 GHCR 推送镜像的权限
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 释放 Runner 磁盘空间
+        # uBlue 基础镜像体积较大，清理预装的无用环境可防止构建时磁盘耗尽
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 登录 GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成镜像元数据与标签
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - name: 配置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建并推送镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Containerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
